@@ -1,0 +1,78 @@
+_format_version: "3.0"
+
+services:
+  - name: customer-identity
+    url: http://customer-identity:8000
+    routes:
+      - name: customer-routes
+        paths:
+          - /v1/customers
+          - /v1/auth
+          - /v1/compliance
+        strip_path: false
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+          methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - Idempotency-Key
+            - X-Request-ID
+
+  - name: lines-orders
+    url: http://lines-orders:8000
+    routes:
+      - name: lines-routes
+        paths:
+          - /v1/lines
+          - /v1/orders
+        strip_path: false
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+
+  - name: catalog
+    url: http://catalog:8000
+    routes:
+      - name: catalog-routes
+        paths:
+          - /v1/catalog
+        strip_path: false
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+
+  - name: usage-billing
+    url: http://usage-billing:8000
+    routes:
+      - name: billing-routes
+        paths:
+          - /v1/usage
+          - /v1/invoices
+          - /v1/billing
+        strip_path: false
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - "*"
+
+  - name: prometheus
+    url: http://prometheus:9090
+    routes:
+      - name: prometheus-route
+        paths:
+          - /prometheus
+        strip_path: true

@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: customer-identity
+    static_configs:
+      - targets: ["customer-identity:8000"]
+    metrics_path: /metrics
+
+  - job_name: lines-orders
+    static_configs:
+      - targets: ["lines-orders:8000"]
+    metrics_path: /metrics
+
+  - job_name: catalog
+    static_configs:
+      - targets: ["catalog:8000"]
+    metrics_path: /metrics
+
+  - job_name: usage-billing
+    static_configs:
+      - targets: ["usage-billing:8000"]
+    metrics_path: /metrics

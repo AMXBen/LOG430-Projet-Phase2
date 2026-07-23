@@ -1,0 +1,178 @@
+# CanTelcoX BSS — stack complète Phase 1
+# Usage: docker compose up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cantelcox
+      POSTGRES_PASSWORD: cantelcox
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cantelcox"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  customer-identity:
+    build:
+      context: .
+      dockerfile: services/customer-identity/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/customer_db
+      AUDIT_DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/audit_db
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+      JWT_EXPIRE_MINUTES: "60"
+      DEV_EXPOSE_OTP: "true"
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  lines-orders:
+    build:
+      context: .
+      dockerfile: services/lines-orders/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/lines_db
+      AUDIT_DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/audit_db
+      CUSTOMER_SERVICE_URL: http://customer-identity:8000
+      CATALOG_SERVICE_URL: http://catalog:8000
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+      HLR_ENABLED: ${HLR_ENABLED:-false}
+      UDM_VERIFY_ENABLED: ${UDM_VERIFY_ENABLED:-false}
+      FREE5GC_WEBUI_URL: http://host.docker.internal:5050
+      FREE5GC_UDM_URL: http://host.docker.internal:8000
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      customer-identity:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+    ports:
+      - "8002:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  catalog:
+    build:
+      context: .
+      dockerfile: services/catalog/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/catalog_db
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL_SECONDS: "300"
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8003:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  usage-billing:
+    build:
+      context: .
+      dockerfile: services/usage-billing/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/billing_db
+      AUDIT_DATABASE_URL: postgresql://cantelcox:cantelcox@postgres:5432/audit_db
+      LINES_SERVICE_URL: http://lines-orders:8000
+      CATALOG_SERVICE_URL: http://catalog:8000
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+      USAGE_SOURCE: ${USAGE_SOURCE:-local}
+      USAGE_API_URL: http://host.docker.internal:8090
+      REDIS_URL: redis://redis:6379/1
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      lines-orders:
+        condition: service_healthy
+    ports:
+      - "8004:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kong:
+    image: kong:3.6
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: "0.0.0.0:8000"
+      KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+    volumes:
+      - ./infra/kong/kong.yml:/kong/kong.yml:ro
+    ports:
+      - "8080:8000"
+      - "8081:8001"
+    depends_on:
+      customer-identity:
+        condition: service_healthy
+      lines-orders:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+      usage-billing:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - customer-identity
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:

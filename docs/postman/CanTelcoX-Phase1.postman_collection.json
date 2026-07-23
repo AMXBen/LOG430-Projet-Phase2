@@ -1,0 +1,291 @@
+{
+  "info": {
+    "name": "CanTelcoX BSS — Phase 1",
+    "description": "Collection E2E CanTelcoX via Kong :8080. Les scripts Tests remplissent automatiquement les variables de collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8080"},
+    {"key": "email", "value": "demo@cantelcox.ca"},
+    {"key": "password", "value": "Secret123!"},
+    {"key": "customerId", "value": ""},
+    {"key": "otp", "value": ""},
+    {"key": "mfaToken", "value": ""},
+    {"key": "accessToken", "value": ""},
+    {"key": "planId", "value": ""},
+    {"key": "upgradePlanId", "value": ""},
+    {"key": "lineId", "value": ""},
+    {"key": "invoiceId", "value": ""}
+  ],
+  "item": [
+    {
+      "name": "UC-01 Inscription",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('email', 'demo-' + Date.now() + '@cantelcox.ca');"
+            ]
+          }
+        },
+        {
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "const body = pm.response.json();",
+            "pm.collectionVariables.set('customerId', body.id);",
+            "const otp = pm.response.headers.get('X-Dev-OTP');",
+            "if (otp) pm.collectionVariables.set('otp', otp);",
+            "pm.test('OTP dev exposé', () => pm.expect(otp).to.be.a('string'));"
+          ]
+        }
+      }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"first_name\": \"Jean\",\n  \"last_name\": \"Tremblay\",\n  \"address\": \"123 rue Sainte-Catherine, Montréal\",\n  \"id_document_ref\": \"QC-DRV-123456\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/customers"
+      }
+    },
+    {
+      "name": "UC-01 Vérification OTP",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('ACTIVE', () => pm.expect(pm.response.json().status).to.eql('ACTIVE'));"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"otp_code\": \"{{otp}}\"\n}"},
+        "url": "{{baseUrl}}/v1/customers/{{customerId}}/verify-identity"
+      }
+    },
+    {
+      "name": "UC-02 Login",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "const body = pm.response.json();",
+            "pm.collectionVariables.set('mfaToken', body.mfa_token);",
+            "const otp = pm.response.headers.get('X-Dev-OTP');",
+            "if (otp) pm.collectionVariables.set('otp', otp);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/auth/login"
+      }
+    },
+    {
+      "name": "UC-02 MFA Verify",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.collectionVariables.set('accessToken', pm.response.json().access_token);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mfa_token\": \"{{mfaToken}}\",\n  \"otp_code\": \"{{otp}}\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/auth/mfa/verify"
+      }
+    },
+    {
+      "name": "Catalogue — liste forfaits",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "const plans = pm.response.json().plans;",
+            "pm.collectionVariables.set('planId', plans[0].id);",
+            "pm.collectionVariables.set('upgradePlanId', plans[1].id);"
+          ]
+        }
+      }],
+      "request": {"method": "GET", "url": "{{baseUrl}}/v1/catalog/plans"}
+    },
+    {
+      "name": "UC-03 Activation ligne",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('lineId', pm.response.json().id);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{accessToken}}"},
+          {"key": "Idempotency-Key", "value": "{{$guid}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"{{customerId}}\",\n  \"plan_id\": \"{{planId}}\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/lines"
+      }
+    },
+    {
+      "name": "UC-05 Changement de forfait",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "pm.test('COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{accessToken}}"},
+          {"key": "Idempotency-Key", "value": "{{$guid}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"{{customerId}}\",\n  \"plan_id\": \"{{upgradePlanId}}\",\n  \"line_id\": \"{{lineId}}\",\n  \"order_type\": \"CHANGE_PLAN\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/orders"
+      }
+    },
+    {
+      "name": "UC-04 Seed usage démo",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('201 Created', () => pm.response.to.have.status(201));"]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/v1/usage/{{lineId}}/seed-demo"
+      }
+    },
+    {
+      "name": "UC-04 Consultation usage",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('données usage', () => pm.expect(pm.response.json().consumed).to.be.an('object'));"
+          ]
+        }
+      }],
+      "request": {
+        "method": "GET",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/v1/usage/{{lineId}}"
+      }
+    },
+    {
+      "name": "UC-08 Calcul facture",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('invoiceId', pm.response.json().id);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{accessToken}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"line_id\": \"{{lineId}}\",\n  \"billing_cycle_id\": \"2026-07\"\n}"
+        },
+        "url": "{{baseUrl}}/v1/billing/compute"
+      }
+    },
+    {
+      "name": "UC-06 Paiement facture",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('PAID', () => pm.expect(pm.response.json().status).to.eql('PAID'));"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/v1/invoices/{{invoiceId}}/pay"
+      }
+    },
+    {
+      "name": "UC-07 Scan fraude",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+        }
+      }],
+      "request": {"method": "POST", "url": "{{baseUrl}}/v1/compliance/fraud-scan"}
+    },
+    {
+      "name": "UC-07 Alertes fraude",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+        }
+      }],
+      "request": {"method": "GET", "url": "{{baseUrl}}/v1/compliance/fraud-alerts"}
+    }
+  ]
+}
